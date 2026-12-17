@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         Summer Pockets Sunnyside Stories
-// @version      2.0.0
+// @version      2.0.1
 // @author       Antigravity
 // @description  PC (Key / VisualArts SiglusEngine) — dialogue (0x1eed30) + name (0x1f0fe0) + msg_back ring buffer (prologue & fallback)
 // ==/UserScript==
 
 'use strict';
 
-const VERSION = '2.0.0';
+const VERSION = '2.0.1';
 const sendText = trans.send(text => text, '200+');
 
 const DEDUPE_MS = 2000;
@@ -35,10 +35,10 @@ function isSafeText(s) {
     if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff\ue000-\uf8ff\ufffd]/.test(s)) return false;
     const clean = s.replace(/[\r\n\t]/g, '');
     if (!clean) return false;
-    if (/^[?？]{2,}$/u.test(clean)) return true;
+    if (/^[?？…―—・。、！？!「」『』（）()\s]+$/u.test(clean)) return /[?？…―—！？「」『』]/u.test(clean);
     if (!isJapanese(clean)) return false;
-    const jpOrAscii = clean.match(/[\u0020-\u007e\u3000-\u30ff\u4e00-\u9fff\uff01-\uff60]/g) || [];
-    return jpOrAscii.length >= clean.length * 0.8;
+    const valid = clean.match(/[\u0020-\u007e\u2000-\u27ff\u3000-\u30ff\u4e00-\u9fff\uff01-\uff60]/g) || [];
+    return valid.length >= clean.length * 0.8;
 }
 
 function readStdWstringRaw(address) {
@@ -65,9 +65,16 @@ function readStdWstring(address) {
 function cleanLine(raw) {
     if (!raw) return '';
     return raw
-        .replace(/\r?\n/g, '')
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .filter(Boolean)
+        .join('')
         .replace(/[ \t\u3000]{2,}/g, ' ')
         .trim();
+}
+
+function dedupeKey(text) {
+    return text ? text.replace(/[\s\u3000]+/g, '') : '';
 }
 
 function resolveCallTarget(retAddr) {
@@ -94,14 +101,15 @@ function pruneMap(map, ttl) {
 function deliver(text, rawDialogue) {
     if (!text) return;
     const now = Date.now();
-    const prev = recentSent.get(text) || 0;
+    const key = dedupeKey(text);
+    const prev = recentSent.get(key) || 0;
     if (now - prev < DEDUPE_MS) return;
 
-    recentSent.set(text, now);
+    recentSent.set(key, now);
     pruneMap(recentSent, DEDUPE_MS);
 
     if (rawDialogue) {
-        recentDialogueRaw.set(rawDialogue, now);
+        recentDialogueRaw.set(dedupeKey(rawDialogue), now);
         pruneMap(recentDialogueRaw, 5000);
     }
 
@@ -156,7 +164,7 @@ function deliver(text, rawDialogue) {
             lastDialogue = text;
             pendingDialogue = text;
             dialogueChangedAt = Date.now();
-            recentDialogueRaw.set(text, dialogueChangedAt);
+            recentDialogueRaw.set(dedupeKey(text), dialogueChangedAt);
             pendingTimer = setTimeout(flushPending, PAIR_DELAY_MS);
         }
     });
@@ -217,7 +225,7 @@ function deliver(text, rawDialogue) {
     function scheduleRingFallback(text) {
         if (!text) return;
         setTimeout(() => {
-            const seenAt = recentDialogueRaw.get(text) || 0;
+            const seenAt = recentDialogueRaw.get(dedupeKey(text)) || 0;
             if (Date.now() - seenAt < 2500) return;
             deliver(text, text);
         }, RING_FALLBACK_DELAY_MS);
@@ -289,5 +297,5 @@ function deliver(text, rawDialogue) {
         } catch (_) {}
     }, 60);
 
-    console.log('[SummerPocketsSS hook] 2.0.0 ready');
+    console.log('[SummerPocketsSS hook] 2.0.1 ready');
 })();
