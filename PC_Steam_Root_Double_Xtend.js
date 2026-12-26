@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name         Root Double -Before Crime * After Days- Xtend Edition (JP PC Port)
-// @version      2.1.0
+// @version      2.2.0
 // @author       Antigravity
-// @description  Full VM text/choice/insert/RouteSelect/TIPS hooks + JP Bible voiceover mapping + timed movie subtitles for rwxe.exe
+// @description  Full VM text/choice/insert/RouteSelect/TIPS hooks + real-time play_se JP Bible voiceovers + timed movie subtitles for rwxe.exe
 // ==/UserScript==
 'use strict';
 
 const __e = Process.enumerateModules()[0];
 const sjis = new TextDecoder('shift_jis');
 
-console.log(`[Root Double Xe] v2.1.0 Base = ${__e.base} (${__e.name})`);
+console.log(`[Root Double Xe] v2.2.0 Base = ${__e.base} (${__e.name})`);
 
 // =============================================================================
 // 1. Safe Shift-JIS C-string reader & text cleaner
@@ -54,36 +54,39 @@ function cleanText(s) {
 }
 
 // =============================================================================
-// 2. Verbatim Japanese Bible Epigraph Voiceover Map by voice_id (from vo.cpk)
-//    Matched directly by op_86's numeric voice_id ([esi + 0x07d1994c]) — no English strings.
+// 2. Verbatim Japanese Bible Epigraph Voiceover Map by se.cpk ID
+//    During route-start Bible cutscenes, the engine plays these lines via
+//    op_71 -> play_se (RVA 0x002890, arg0 = se_id) in real time, then logs
+//    English entries via op_86 at the end. Hooking play_se emits each Japanese
+//    line live the exact moment the voice starts!
 // =============================================================================
-const BIBLE_JP_BY_VOICE_ID = {
-    // √After Chapter0 — イザヤ書 24:22
-    18400: '彼らは、捕虜が集められるように牢に集められ、獄に閉じ込められる。',
-    18401: '多くの日が経った後、彼らは罰せられる。',
-    18402: '旧約聖書　イザヤ書２４章２２節',
+const BIBLE_JP_BY_SE_ID = {
+    // √After Chapter0 — イザヤ書 24:22 (se 478..480 == vo 18400..18402)
+    478: '彼らは、捕虜が集められるように牢に集められ、獄に閉じ込められる。',
+    479: '多くの日が経った後、彼らは罰せられる。',
+    480: '旧約聖書　イザヤ書２４章２２節',
 
-    // √Before Chapter0 — 詩篇 88:8
-    24892: 'あなたは私から、親しい者を遠ざけられました。',
-    24893: '彼らにとって、私は忌むべき者となりました。',
-    24894: '私は閉じ込められて、逃げることができません。',
-    24895: '旧約聖書　詩篇８８章８節',
+    // √Before Chapter0 — 詩篇 88:8 (se 491..494 == vo 24892..24895)
+    491: 'あなたは私から、親しい者を遠ざけられました。',
+    492: '彼らにとって、私は忌むべき者となりました。',
+    493: '私は閉じ込められて、逃げることができません。',
+    494: '旧約聖書　詩篇８８章８節',
 
-    // √Current Chapter0 — マルコによる福音書 5:9
-    12560: 'そこでイエスが「名は何と言うのか」とお尋ねになると、彼は答えた。',
-    12561: '「我が名はレギオン。我らは多数であるがゆえに」',
-    12562: '新約聖書　マルコによる福音書５章９節',
+    // √Current Chapter0 — マルコによる福音書 5:9 (se 11..13 == vo 12560..12562)
+    11:  'そこでイエスが「名は何と言うのか」とお尋ねになると、彼は答えた。',
+    12:  '「我が名はレギオン。我らは多数であるがゆえに」',
+    13:  '新約聖書　マルコによる福音書５章９節',
 
-    // √Double Chapter0 — エゼキエル書 25:17
-    5142:  '暗黒の谷間で弱き者を、愛と善意により導く者に祝福を。',
-    5143:  '彼こそは兄弟を守り、迷い子たちを救う者なり。',
-    9361:  '旧約聖書　エゼキエル書２５章１７節',
+    // √Double Chapter0 — エゼキエル書 25:17 (se 3, 4, 9 == vo 5142, 5143, 9361)
+    3:   '暗黒の谷間で弱き者を、愛と善意により導く者に祝福を。',
+    4:   '彼こそは兄弟を守り、迷い子たちを救う者なり。',
+    9:   '旧約聖書　エゼキエル書２５章１７節',
 
-    // √Double Chapter7 — 雅歌 6:1
-    3737:  '私たちは、あなたと共に尋ねよう。',
-    8183:  'あなたの愛する者は、どこへ行ったか。',
-    15746: 'あなたの愛する者は、どこへ赴いたか。',
-    1945:  '旧約聖書　雅歌６章１節',
+    // √Double Chapter7 — 雅歌 6:1 (se 6, 14, 1, 0 == vo 8183, 15746, 3737, 1945)
+    6:   'あなたの愛する者は、どこへ行ったか。',
+    14:  'あなたの愛する者は、どこへ赴いたか。',
+    1:   '私たちは、あなたと共に尋ねよう。',
+    0:   '旧約聖書　雅歌６章１節',
 };
 
 function cleanUiText(s) {
@@ -353,25 +356,21 @@ attachStrHook('op_85_text',  0x02b03e, 'eax', 0, handleInsert);
 attachStrHook('op_1a9_text', 0x02b55d, 'edi', 0, handleInsert);
 attachStrHook('op_1b4_text', 0x02ee81, 'eax', 0, handleInsert);
 
-// Insert / overlay / Bible epigraph text: 0x86/0x118/0x1aa
-// Reads voice_id from [esi + 0x07d1994c] to emit exact Japanese Bible voiceovers
-const op86Addr = __e.base.add(0x02d93d);
-const HIST_VID_BASE = __e.base.add(0x0791994c);
-console.log(`[Root Double Xe] Hook op_86_overlay @ ${op86Addr} (RVA 0x02d93d, eax + voice_id)`);
-Interceptor.attach(op86Addr, function () {
+// Insert / overlay text: 0x86/0x118/0x1aa (English Bible backlog entries auto-filtered by hasJapanese)
+attachStrHook('op_86_overlay', 0x02d93d, 'eax', 0, handleInsert);
+
+// Real-time Bible epigraph voiceovers via play_se (RVA 0x002890, arg0 [esp+4] = se_id)
+const playSeAddr = __e.base.add(0x002890);
+console.log(`[Root Double Xe] Hook play_se (Bible live) @ ${playSeAddr} (RVA 0x002890)`);
+Interceptor.attach(playSeAddr, function () {
     try {
-        const vid = HIST_VID_BASE.add(this.context.esi).readS32();
-        const jpBible = BIBLE_JP_BY_VOICE_ID[vid];
+        const seId = this.context.esp.add(4).readS32();
+        const jpBible = BIBLE_JP_BY_SE_ID[seId];
         if (jpBible) {
             flushOverlay();
             emit(jpBible);
-            return;
         }
     } catch (_) {}
-    const raw = readShiftJisCString(this.context.eax);
-    const text = cleanText(raw);
-    if (!text) return;
-    handleInsert(text);
 });
 
 // Choices: 0x31, 0xc3, 0x155, 0x156 (choice struct in eax, Shift-JIS label at eax+8)
