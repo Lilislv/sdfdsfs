@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name         Root Double -Before Crime * After Days- Xtend Edition (JP PC Port)
-// @version      2.0.0
+// @version      2.1.0
 // @author       Antigravity
-// @description  Full VM text/choice/insert hooks + JP Bible epigraph voiceover mapping + timed movie subtitles for rwxe.exe
+// @description  Full VM text/choice/insert/RouteSelect/TIPS hooks + JP Bible voiceover mapping + timed movie subtitles for rwxe.exe
 // ==/UserScript==
 'use strict';
 
 const __e = Process.enumerateModules()[0];
 const sjis = new TextDecoder('shift_jis');
 
-console.log(`[Root Double Xe] v2.0.0 Base = ${__e.base} (${__e.name})`);
+console.log(`[Root Double Xe] v2.1.0 Base = ${__e.base} (${__e.name})`);
 
 // =============================================================================
 // 1. Safe Shift-JIS C-string reader & text cleaner
@@ -85,6 +85,17 @@ const BIBLE_JP_BY_VOICE_ID = {
     15746: 'あなたの愛する者は、どこへ赴いたか。',
     1945:  '旧約聖書　雅歌６章１節',
 };
+
+function cleanUiText(s) {
+    if (!s) return '';
+    return s
+        .replace(/(?:%N){2,}/g, '\n')
+        .replace(/%N/g, '')
+        .replace(/%[A-Za-z][0-9A-Fa-f]*/g, '')
+        .replace(/\{([^|{}]+)\|[^}]+\}/g, '$1')
+        .replace(/[ \t\u3000]*\n[ \t\u3000]*/g, '\n')
+        .trim();
+}
 
 function hasJapanese(s) {
     return /[\u3000-\u30ff\u3400-\u9fff\uff01-\uff5e]/.test(s);
@@ -385,4 +396,45 @@ const movStopAddr = __e.base.add(0x003854);
 console.log(`[Root Double Xe] Hook movie_stop @ ${movStopAddr} (RVA 0x003854)`);
 Interceptor.attach(movStopAddr, function () {
     clearMovieTimers();
+});
+
+// UI Screen Hooks (called every frame at 60fps — emit once on change or screen reopen)
+let lastRouteText = '';
+let lastRouteSeen = 0;
+const routeDescAddr = __e.base.add(0x047921);
+console.log(`[Root Double Xe] Hook route_select @ ${routeDescAddr} (RVA 0x047921, edx)`);
+Interceptor.attach(routeDescAddr, function () {
+    const raw = readShiftJisCString(this.context.edx, 4096);
+    const text = cleanUiText(raw);
+    if (!text) return;
+    const now = Date.now();
+    if (text !== lastRouteText || now - lastRouteSeen > 500) {
+        lastRouteText = text;
+        emit(text);
+    }
+    lastRouteSeen = now;
+});
+
+let lastTipsText = '';
+let lastTipsSeen = 0;
+const tipsDetailAddr = __e.base.add(0x04556c);
+const TIPS_TITLE_BASE = __e.base.add(0x00112b50);
+const TIPS_DESC_BASE  = __e.base.add(0x00112b60);
+console.log(`[Root Double Xe] Hook tips_detail @ ${tipsDetailAddr} (RVA 0x04556c, esi)`);
+Interceptor.attach(tipsDetailAddr, function () {
+    try {
+        const off = this.context.esi;
+        const titlePtr = TIPS_TITLE_BASE.add(off).readPointer();
+        const descPtr  = TIPS_DESC_BASE.add(off).readPointer();
+        const title = cleanText(readShiftJisCString(titlePtr, 512));
+        const desc  = cleanUiText(readShiftJisCString(descPtr, 4096));
+        if (!desc) return;
+        const text = title ? `${title}\n${desc}` : desc;
+        const now = Date.now();
+        if (text !== lastTipsText || now - lastTipsSeen > 500) {
+            lastTipsText = text;
+            emit(text);
+        }
+        lastTipsSeen = now;
+    } catch (_) {}
 });
